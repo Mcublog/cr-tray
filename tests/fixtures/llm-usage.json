@@ -1,0 +1,50 @@
+{
+  "updatedAt": "2026-12-07T10:39:04.166598+00:00",
+  "refreshSeconds": 30,
+  "team": {
+    "limit": 3000.0,
+    "used": 71.97891133000002,
+    "resetAt": "2026-12-14T00:00:00"
+  },
+  "keys": [
+    {
+      "alias": "d.voronova_key",
+      "name": "Воронова",
+      "group": "Team B",
+      "position": 30,
+      "email": "d.voronova@crystals.ru",
+      "limit": 60.0,
+      "used": 0.014863769999999998,
+      "requests": 18,
+      "tokens": 1149019,
+      "lastActive": "2026-12-07T09:49:33.328000",
+      "resetAt": "2026-12-14T00:00:00"
+    },
+    {
+      "alias": "v.konovalov_key",
+      "name": "Коновалов",
+      "group": "Team Z",
+      "position": 82,
+      "email": "v.konovalov@crystals.ru",
+      "limit": 60.0,
+      "used": 0.3995487799999998,
+      "requests": 151,
+      "tokens": 7893837,
+      "lastActive": "2026-12-07T10:38:09.249000",
+      "resetAt": "2026-12-14T00:00:00"
+    },
+    {
+      "alias": "v.mironova_key",
+      "name": "Миронова",
+      "group": "Project",
+      "position": 93,
+      "email": "v.mironova@crystals.ru",
+      "limit": 20.0,
+      "used": 0.0,
+      "requests": 0,
+      "tokens": 0,
+      "lastActive": null,
+      "resetAt": "2026-12-14T00:00:00"
+    }
+  ]
+}

@@ -98,6 +98,36 @@ pub fn mail_line(mailbox: &crate::state::MailboxCount) -> String {
     }
 }
 
+/// Строка личного лимита LLM для меню: `Лимит LLM: 0,40 из 60 (0,7 %)`.
+///
+/// Юниты панели — не деньги, поэтому знака валюты нет. При известном лимите
+/// добавляется процент расхода, при сбое опроса — пометка `· ошибка`.
+pub fn llm_line(llm: &crate::state::LlmLimit) -> String {
+    let mut line = match llm.used {
+        Some(used) if llm.limit > 0.0 => format!(
+            "Лимит LLM: {} из {} ({}%)",
+            num(used, 2),
+            num(llm.limit, 0),
+            num(percent(used, llm.limit), 1),
+        ),
+        Some(used) => format!("Лимит LLM: {}", num(used, 2)),
+        None => "Лимит LLM: —".to_string(),
+    };
+    if llm.error.is_some() {
+        line.push_str(" · ошибка");
+    }
+    line
+}
+
+/// Доля `used` от `limit` в процентах; при нулевом лимите — 0.
+pub fn percent(used: f64, limit: f64) -> f64 {
+    if limit > 0.0 {
+        used / limit * 100.0
+    } else {
+        0.0
+    }
+}
+
 /// Многострочный текстовый отчёт для `--once` и журнала.
 pub fn report(s: &crate::state::Snapshot) -> String {
     let mut out = format!(
@@ -250,6 +280,44 @@ mod tests {
             url: None,
         };
         assert_eq!(mail_line(&failed), "me@yandex.ru: — · ошибка");
+    }
+
+    #[test]
+    fn llm_line_shows_used_limit_and_percent() {
+        use crate::state::LlmLimit;
+        let llm = LlmLimit {
+            used: Some(0.3995487799999998),
+            limit: 60.0,
+            url: "http://webapps.crystals.ru/llm-usage/".into(),
+            error: None,
+        };
+        assert_eq!(llm_line(&llm), "Лимит LLM: 0,40 из 60 (0,7%)");
+    }
+
+    #[test]
+    fn llm_line_marks_stale_data_and_missing_values() {
+        use crate::state::LlmLimit;
+        let stale = LlmLimit {
+            used: Some(39.9),
+            limit: 60.0,
+            url: String::new(),
+            error: Some("HTTP 500".into()),
+        };
+        assert_eq!(llm_line(&stale), "Лимит LLM: 39,90 из 60 (66,5%) · ошибка");
+
+        let unknown = LlmLimit {
+            used: None,
+            limit: 0.0,
+            url: String::new(),
+            error: Some("сеть".into()),
+        };
+        assert_eq!(llm_line(&unknown), "Лимит LLM: — · ошибка");
+    }
+
+    #[test]
+    fn llm_percent_handles_zero_limit() {
+        assert_eq!(percent(1.0, 0.0), 0.0);
+        assert!((percent(1.0, 4.0) - 25.0).abs() < 1e-9);
     }
 
     #[test]

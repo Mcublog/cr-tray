@@ -199,6 +199,22 @@ impl Tray for CrTray {
             }
         }
 
+        // Личный лимит LLM: клик открывает панель CSI. Единицы — не деньги.
+        if let Some(llm) = &s.llm {
+            items.push(MenuItem::Separator);
+            let url = llm.url.clone();
+            items.push(
+                StandardItem {
+                    label: format::llm_line(llm),
+                    activate: Box::new(move |_: &mut CrTray| {
+                        let _ = Command::new("xdg-open").arg(&url).spawn();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+
         // Пользовательские ссылки: только имена, без общего заголовка.
         if !self.links.is_empty() {
             items.push(MenuItem::Separator);
@@ -240,5 +256,74 @@ impl Tray for CrTray {
         );
         items.shrink_to_fit();
         items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::links::Link;
+    use crate::state::{LlmLimit, Snapshot, Status};
+
+    fn labels(tray: &CrTray) -> Vec<String> {
+        tray.menu()
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::Standard(item) => Some(item.label),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn menu_shows_llm_limit_with_page_url() {
+        let snap = Snapshot::demo_with(Status::Ok, None, 12.0);
+        let tray = CrTray::new(snap, Vec::new());
+        let labels = labels(&tray);
+        assert!(
+            labels.iter().any(|l| l == "Лимит LLM: 0,40 из 60 (0,7%)"),
+            "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn menu_has_no_llm_line_without_config() {
+        let mut snap = Snapshot::demo_with(Status::Ok, None, 12.0);
+        snap.llm = None;
+        let tray = CrTray::new(snap, Vec::new());
+        assert!(!labels(&tray).iter().any(|l| l.starts_with("Лимит LLM")));
+    }
+
+    #[test]
+    fn llm_line_keeps_page_url_even_on_error() {
+        let mut snap = Snapshot::demo_with(Status::Ok, None, 12.0);
+        snap.llm = Some(LlmLimit {
+            used: Some(1.0),
+            limit: 60.0,
+            url: "http://webapps.crystals.ru/llm-usage/".into(),
+            error: Some("HTTP 502".into()),
+        });
+        let tray = CrTray::new(snap, Vec::new());
+        // Клик по строке с ошибкой всё равно должен открывать панель.
+        let llm = tray.snap.llm.as_ref().unwrap();
+        assert_eq!(llm.url, "http://webapps.crystals.ru/llm-usage/");
+        assert!(labels(&tray)
+            .iter()
+            .any(|l| l == "Лимит LLM: 1,00 из 60 (1,7%) · ошибка"));
+    }
+
+    #[test]
+    fn llm_line_goes_before_user_links() {
+        let snap = Snapshot::demo_with(Status::Ok, None, 12.0);
+        let links = vec![Link {
+            name: "Дашборд".into(),
+            url: "https://example.test".into(),
+        }];
+        let tray = CrTray::new(snap, links);
+        let labels = labels(&tray);
+        let llm = labels.iter().position(|l| l.starts_with("Лимит LLM"));
+        let link = labels.iter().position(|l| l == "Дашборд");
+        assert!(llm.is_some() && link.is_some(), "{labels:?}");
+        assert!(llm < link, "{labels:?}");
     }
 }

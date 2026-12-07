@@ -40,6 +40,22 @@ pub struct MailboxCount {
     pub url: Option<String>,
 }
 
+/// Личный лимит LLM из внутренней панели CSI (`webapps.crystals.ru`).
+///
+/// Единицы — «юниты», не деньги: в рубли и доллары не пересчитываются и с
+/// расходом CloseRouter не смешиваются.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LlmLimit {
+    /// Израсходовано, юниты; `None` — данных ещё не было.
+    pub used: Option<f64>,
+    /// Индивидуальный лимит, юниты.
+    pub limit: f64,
+    /// Страница панели: открывается по клику в меню.
+    pub url: String,
+    /// Ошибка последнего опроса; показывается последнее удачное значение.
+    pub error: Option<String>,
+}
+
 /// Снимок состояния счёта, который отображает трей.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
@@ -61,6 +77,8 @@ pub struct Snapshot {
     pub error: Option<String>,
     /// Непрочитанные письма по всем настроенным ящикам.
     pub mailboxes: Vec<MailboxCount>,
+    /// Личный лимит LLM; `None` — функция не настроена.
+    pub llm: Option<LlmLimit>,
 }
 
 /// Наценка CloseRouter к курсу ЦБ по умолчанию, процентов.
@@ -101,6 +119,7 @@ impl Snapshot {
             status,
             error,
             mailboxes: Vec::new(),
+            llm: None,
         }
     }
 
@@ -129,6 +148,7 @@ impl Snapshot {
                 _ => None,
             },
             mailboxes: demo_mailboxes(),
+            llm: Some(demo_llm()),
         }
     }
 
@@ -170,6 +190,16 @@ fn demo_mailboxes() -> Vec<MailboxCount> {
     ]
 }
 
+/// Демонстрационный лимит LLM: та же форма строки, что и в бою.
+fn demo_llm() -> LlmLimit {
+    LlmLimit {
+        used: Some(0.3995487799999998),
+        limit: 60.0,
+        url: "http://webapps.crystals.ru/llm-usage/".into(),
+        error: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +234,21 @@ mod tests {
     fn zero_threshold_disables_warning() {
         assert_eq!(balance_status(0.0, 0.0), Status::Ok);
         assert_eq!(balance_status(1.0, 0.0), Status::Ok);
+    }
+
+    #[test]
+    fn demo_has_llm_limit() {
+        let s = Snapshot::demo_with(Status::Ok, None, DEFAULT_MARKUP_PERCENT);
+        let llm = s.llm.expect("демо показывает лимит LLM");
+        assert_eq!(llm.limit, 60.0);
+        assert!(llm.used.unwrap() > 0.0);
+        assert!(llm.error.is_none());
+    }
+
+    #[test]
+    fn empty_snapshot_has_no_llm_limit() {
+        let s = Snapshot::empty(Status::Error, Some("нет связи".into()));
+        assert!(s.llm.is_none());
     }
 
     #[test]

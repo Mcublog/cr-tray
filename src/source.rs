@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use crate::api::{self, Credits, Usage};
 use crate::cbr::{self, Rate};
 use crate::clock;
+use crate::llm;
 use crate::mail;
 use crate::state::{balance_status, resolve_pay_rate, Snapshot, Status};
 
@@ -59,6 +60,8 @@ pub struct ApiSource {
     warn_rub: f64,
     /// Почта; `None` — функция выключена.
     mail: Option<mail::Checker>,
+    /// Личный лимит LLM; `None` — функция выключена.
+    llm: Option<llm::Checker>,
     /// Последний удачный снимок: при ошибке показываем его же, но с ошибкой.
     last: Mutex<Option<Snapshot>>,
 }
@@ -71,6 +74,7 @@ impl ApiSource {
         markup: f64,
         warn_rub: f64,
         mail: Option<mail::Checker>,
+        llm: Option<llm::Checker>,
     ) -> Self {
         Self {
             api: api::Client::new(key),
@@ -80,6 +84,7 @@ impl ApiSource {
             markup,
             warn_rub,
             mail,
+            llm,
             last: Mutex::new(None),
         }
     }
@@ -133,10 +138,19 @@ impl ApiSource {
                 }
             })
             .unwrap_or_default();
+        // Лимит LLM — тоже независимый источник: его сбой не красит иконку.
+        let llm = self.llm.as_ref().and_then(|llm| {
+            if force_mail {
+                llm.check_now()
+            } else {
+                llm.check()
+            }
+        });
 
         match billing {
             Ok(mut snap) => {
                 snap.mailboxes = mailboxes;
+                snap.llm = llm;
                 *self.last.lock().unwrap() = Some(snap.clone());
                 snap
             }
@@ -148,11 +162,13 @@ impl ApiSource {
                         prev.status = Status::Error;
                         prev.error = Some(e);
                         prev.mailboxes = mailboxes;
+                        prev.llm = llm;
                         prev.clone()
                     }
                     None => {
                         let mut snap = Snapshot::empty(Status::Error, Some(e));
                         snap.mailboxes = mailboxes;
+                        snap.llm = llm;
                         snap
                     }
                 }
@@ -198,6 +214,7 @@ fn build_snapshot(
         status: balance_status(balance_rub, warn_rub),
         error: None,
         mailboxes: Vec::new(),
+        llm: None,
     }
 }
 

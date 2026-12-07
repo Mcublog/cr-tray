@@ -6,6 +6,7 @@ mod clock;
 mod format;
 mod icon;
 mod links;
+mod llm;
 mod lock;
 mod mail;
 mod poll;
@@ -33,6 +34,7 @@ cr-tray — расход CloseRouter за сегодня в трее KDE Plasma
   cr-tray [--once] [--api-key KEY] [--timezone TZ] [--interval SEC]
           [--pay-rate RUB] [--pay-markup PCT]
           [--mail-config PATH] [--mail-interval SEC] [--no-mail]
+          [--llm-config PATH] [--no-llm]
           [--links-config PATH]
   cr-tray --demo [--demo-state ok|warn|error] [--demo-cycle] [--dump-icons DIR]
 
@@ -48,6 +50,9 @@ cr-tray — расход CloseRouter за сегодня в трее KDE Plasma
   --mail-config <PATH>      конфиг почты (по умолчанию ~/.config/cr-tray/mail.json)
   --mail-interval <SEC>     период опроса IMAP, секунды (по умолчанию 300)
   --no-mail                 не опрашивать почту
+  --llm-config <PATH>       конфиг личного лимита LLM
+                              (по умолчанию ~/.config/cr-tray/llm.json)
+  --no-llm                  не опрашивать лимит LLM
   --links-config <PATH>     конфиг ссылок в меню (по умолчанию ~/.config/cr-tray/links.json)
   --demo             фейковые данные, без сети и ключа
   --demo-state <S>   фиксированное состояние иконки: ok, warn, error
@@ -62,10 +67,12 @@ cr-tray — расход CloseRouter за сегодня в трее KDE Plasma
   CR_WARN_BALANCE_RUB — порог «мало средств», ₽
   CR_MAIL_CONFIG — путь к конфигу почты
   CR_MAIL_INTERVAL — период опроса IMAP, секунды
+  CR_LLM_CONFIG — путь к конфигу лимита LLM
   CR_LINKS_CONFIG — путь к конфигу ссылок в меню
 
 Ключ также читается из ~/.config/cr-tray/api_key.
-Почта — из ~/.config/cr-tray/mail.json (см. README).
+Почта — из ~/.config/cr-tray/mail.json, лимит LLM — из
+~/.config/cr-tray/llm.json (см. README).
 ";
 
 struct Args {
@@ -91,6 +98,10 @@ struct Args {
     mail_interval: Option<u64>,
     /// Полностью выключить почту.
     no_mail: bool,
+    /// Явный путь к конфигу лимита LLM.
+    llm_config: Option<PathBuf>,
+    /// Полностью выключить лимит LLM.
+    no_llm: bool,
     /// Явный путь к конфигу ссылок в меню.
     links_config: Option<PathBuf>,
 }
@@ -135,6 +146,8 @@ fn parse_args() -> Result<Args, String> {
             .ok()
             .and_then(|v| v.parse().ok()),
         no_mail: false,
+        llm_config: std::env::var_os("CR_LLM_CONFIG").map(PathBuf::from),
+        no_llm: false,
         links_config: std::env::var_os("CR_LINKS_CONFIG").map(PathBuf::from),
     };
 
@@ -206,6 +219,10 @@ fn parse_args() -> Result<Args, String> {
                 })?);
             }
             "--no-mail" => args.no_mail = true,
+            "--llm-config" => {
+                args.llm_config = Some(PathBuf::from(value("--llm-config")?));
+            }
+            "--no-llm" => args.no_llm = true,
             "--links-config" => {
                 args.links_config = Some(PathBuf::from(value("--links-config")?));
             }
@@ -262,6 +279,16 @@ fn source_for(args: &Args) -> Result<Box<dyn Source>, String> {
         }
     };
 
+    let llm = if args.no_llm {
+        None
+    } else {
+        match llm::load(args.llm_config.as_deref()) {
+            Ok(Some(config)) => Some(llm::Checker::new(config)),
+            Ok(None) => None,
+            Err(e) => return Err(format!("лимит LLM: {e}")),
+        }
+    };
+
     Ok(Box::new(source::ApiSource::new(
         key,
         args.timezone.clone(),
@@ -269,6 +296,7 @@ fn source_for(args: &Args) -> Result<Box<dyn Source>, String> {
         args.pay_markup,
         args.warn_rub,
         mail,
+        llm,
     )))
 }
 
