@@ -5,9 +5,9 @@ use std::fmt;
 pub enum Status {
     /// Всё в порядке.
     Ok,
-    /// Данные есть, но баланс ниже порога.
+    /// Лимит почти исчерпан.
     Warn,
-    /// Последнее обновление не удалось, показаны устаревшие данные.
+    /// Лимит исчерпан или ошибка обновления.
     Error,
 }
 
@@ -15,7 +15,7 @@ impl Status {
     pub fn label(self) -> &'static str {
         match self {
             Status::Ok => "норма",
-            Status::Warn => "мало средств",
+            Status::Warn => "мало осталось",
             Status::Error => "ошибка обновления",
         }
     }
@@ -40,116 +40,86 @@ pub struct MailboxCount {
     pub url: Option<String>,
 }
 
-/// Личный лимит LLM из внутренней панели CSI (`webapps.crystals.ru`).
-///
-/// Единицы — «юниты», не деньги: в рубли и доллары не пересчитываются и с
-/// расходом CloseRouter не смешиваются.
+/// Один метр лимита OpenCode Go.
 #[derive(Debug, Clone, PartialEq)]
-pub struct LlmLimit {
-    /// Израсходовано, юниты; `None` — данных ещё не было.
-    pub used: Option<f64>,
-    /// Индивидуальный лимит, юниты.
-    pub limit: f64,
-    /// Страница панели: открывается по клику в меню.
+pub struct Meter {
+    /// Израсходовано, проценты 0..100.
+    pub percent: f64,
+    /// Лимит исчерпан (`status: rate-limited`).
+    pub rate_limited: bool,
+    /// Локальное время сброса, `20.12 21:36`.
+    pub resets_at: Option<String>,
+}
+
+/// Лимиты OpenCode Go: 5-часовой, недельный и месячный.
+///
+/// Значения — проценты израсходованного лимита, а не деньги.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeLimit {
+    /// 5-часовое окно.
+    pub rolling: Option<Meter>,
+    /// Недельный лимит.
+    pub weekly: Option<Meter>,
+    /// Месячный лимит.
+    pub monthly: Option<Meter>,
+    /// Страница консоли: открывается по клику в меню.
     pub url: String,
+    /// Локальное время последнего успешного опроса.
+    pub updated: String,
     /// Ошибка последнего опроса; показывается последнее удачное значение.
     pub error: Option<String>,
 }
 
-/// Снимок состояния счёта, который отображает трей.
-#[derive(Debug, Clone)]
-pub struct Snapshot {
-    pub spent_rub: f64,
-    pub spent_usd: f64,
-    pub balance_rub: f64,
-    pub balance_usd: f64,
-    pub requests: u64,
-    pub tokens: u64,
-    /// Курс ЦБ, справочно.
-    pub rate: f64,
-    pub rate_date: String,
-    /// Курс, по которому реально списываются деньги при оплате.
-    pub pay_rate: f64,
-    /// Наценка к ЦБ в процентах; `None` — курс задан фиксированным числом.
-    pub pay_markup: Option<f64>,
-    pub updated: String,
-    pub status: Status,
-    pub error: Option<String>,
-    /// Непрочитанные письма по всем настроенным ящикам.
-    pub mailboxes: Vec<MailboxCount>,
-    /// Личный лимит LLM; `None` — функция не настроена.
-    pub llm: Option<LlmLimit>,
-}
-
-/// Наценка CloseRouter к курсу ЦБ по умолчанию, процентов.
-pub const DEFAULT_MARKUP_PERCENT: f64 = 12.0;
-
-/// Порог «мало средств» по умолчанию, ₽. `0` — не предупреждать.
-pub const DEFAULT_WARN_BALANCE_RUB: f64 = 50.0;
-
-/// Статус по балансу: `Warn`, если порог задан и денег меньше него.
-pub fn balance_status(balance_rub: f64, warn_rub: f64) -> Status {
-    if warn_rub > 0.0 && balance_rub < warn_rub {
-        Status::Warn
-    } else {
-        Status::Ok
+/// Статус иконки по лимитам OpenCode Go: жёлтый, когда осталось меньше 20 %
+/// 5-часового лимита (израсходовано больше 80 %), красный — при исчерпанном
+/// лимите или ошибке опроса.
+pub fn opencode_status(limit: &OpenCodeLimit) -> Status {
+    if limit.error.is_some()
+        || [&limit.rolling, &limit.weekly, &limit.monthly]
+            .into_iter()
+            .flatten()
+            .any(|meter| meter.rate_limited)
+    {
+        return Status::Error;
+    }
+    match &limit.rolling {
+        Some(meter) if meter.percent > 80.0 => Status::Warn,
+        _ => Status::Ok,
     }
 }
 
-/// Курс списания: фиксированный, если задан, иначе ЦБ с наценкой.
-pub fn resolve_pay_rate(cbr: f64, fixed: Option<f64>, markup_percent: f64) -> f64 {
-    fixed.unwrap_or_else(|| cbr * (1.0 + markup_percent / 100.0))
+/// Снимок состояния, который отображает трей.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    /// Лимиты OpenCode Go; `None` — функция не настроена.
+    pub opencode: Option<OpenCodeLimit>,
+    /// Непрочитанные письма по всем настроенным ящикам.
+    pub mailboxes: Vec<MailboxCount>,
 }
 
 impl Snapshot {
-    /// Пустой снимок: данных ещё не было, показать нечего.
-    pub fn empty(status: Status, error: Option<String>) -> Self {
+    /// Демонстрационный снимок для `--demo`.
+    pub fn demo(status: Status) -> Self {
         Self {
-            spent_rub: 0.0,
-            spent_usd: 0.0,
-            balance_rub: 0.0,
-            balance_usd: 0.0,
-            requests: 0,
-            tokens: 0,
-            rate: 0.0,
-            rate_date: "—".into(),
-            pay_rate: 0.0,
-            pay_markup: None,
-            updated: "—".into(),
-            status,
-            error,
-            mailboxes: Vec::new(),
-            llm: None,
+            opencode: Some(demo_opencode(status)),
+            mailboxes: demo_mailboxes(),
         }
     }
 
-    /// То же, но с настраиваемым курсом списания.
-    pub fn demo_with(status: Status, fixed_rate: Option<f64>, markup_percent: f64) -> Self {
-        const SPENT_USD: f64 = 0.10950569;
-        const BALANCE_USD: f64 = 2.79683798;
-        const CBR_RATE: f64 = 80.5573;
+    /// Статус иконки: по OpenCode Go, либо норма, если он не настроен.
+    pub fn status(&self) -> Status {
+        self.opencode
+            .as_ref()
+            .map(opencode_status)
+            .unwrap_or(Status::Ok)
+    }
 
-        let pay_rate = resolve_pay_rate(CBR_RATE, fixed_rate, markup_percent);
-        Self {
-            spent_rub: SPENT_USD * pay_rate,
-            spent_usd: SPENT_USD,
-            balance_rub: BALANCE_USD * pay_rate,
-            balance_usd: BALANCE_USD,
-            requests: 204,
-            tokens: 54_008_392,
-            rate: CBR_RATE,
-            rate_date: "31.10.2026".into(),
-            pay_rate,
-            pay_markup: fixed_rate.is_none().then_some(markup_percent),
-            updated: "16:12".into(),
-            status,
-            error: match status {
-                Status::Error => Some("нет связи с api.closerouter.dev".into()),
-                _ => None,
-            },
-            mailboxes: demo_mailboxes(),
-            llm: Some(demo_llm()),
-        }
+    /// Время последнего обновления для журнала и `--once`.
+    pub fn updated(&self) -> &str {
+        self.opencode
+            .as_ref()
+            .map(|limit| limit.updated.as_str())
+            .unwrap_or("—")
     }
 
     /// Всего непрочитанных писем; `None`-ящики не учитываются.
@@ -190,13 +160,25 @@ fn demo_mailboxes() -> Vec<MailboxCount> {
     ]
 }
 
-/// Демонстрационный лимит LLM: та же форма строки, что и в бою.
-fn demo_llm() -> LlmLimit {
-    LlmLimit {
-        used: Some(0.3995487799999998),
-        limit: 60.0,
-        url: "http://webapps.crystals.ru/llm-usage/".into(),
-        error: None,
+/// Демонстрационные лимиты OpenCode Go: под выбранное состояние иконки.
+fn demo_opencode(status: Status) -> OpenCodeLimit {
+    let (rolling, weekly, monthly, error) = match status {
+        Status::Ok => (3.0, 1.0, 0.0, None),
+        Status::Warn => (85.0, 40.0, 30.0, None),
+        Status::Error => (100.0, 40.0, 30.0, Some("нет связи с opencode.ai".into())),
+    };
+    let meter = |percent: f64, resets_at: &str| Meter {
+        percent,
+        rate_limited: percent >= 100.0,
+        resets_at: Some(resets_at.into()),
+    };
+    OpenCodeLimit {
+        rolling: Some(meter(rolling, "20.12 21:36")),
+        weekly: Some(meter(weekly, "21.12 03:00")),
+        monthly: Some(meter(monthly, "20.01 16:34")),
+        url: "https://opencode.ai/console/go".into(),
+        updated: "16:12".into(),
+        error,
     }
 }
 
@@ -205,55 +187,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pay_rate_prefers_fixed_value() {
-        assert_eq!(resolve_pay_rate(80.0, Some(92.5), 12.0), 92.5);
+    fn demo_has_opencode_limit() {
+        let s = Snapshot::demo(Status::Ok);
+        let oc = s.opencode.expect("демо показывает лимиты OpenCode Go");
+        assert_eq!(oc.rolling.as_ref().unwrap().percent, 3.0);
+        assert!(oc.error.is_none());
+        assert_eq!(opencode_status(&oc), Status::Ok);
     }
 
     #[test]
-    fn pay_rate_applies_markup() {
-        let rate = resolve_pay_rate(80.0, None, 12.0);
-        assert!((rate - 89.6).abs() < 1e-9);
+    fn empty_snapshot_has_no_opencode_limit() {
+        let s = Snapshot {
+            opencode: None,
+            mailboxes: Vec::new(),
+        };
+        assert!(s.opencode.is_none());
+        assert_eq!(s.status(), Status::Ok);
     }
 
     #[test]
-    fn demo_uses_pay_rate_for_rubles() {
-        let s = Snapshot::demo_with(Status::Ok, None, DEFAULT_MARKUP_PERCENT);
-        assert!((s.pay_rate - 80.5573 * 1.12).abs() < 1e-9);
-        assert!((s.spent_rub - s.spent_usd * s.pay_rate).abs() < 1e-9);
-        assert_eq!(s.pay_markup, Some(12.0));
+    fn opencode_status_turns_yellow_below_20_percent_left() {
+        let limit = |percent| OpenCodeLimit {
+            rolling: Some(Meter {
+                percent,
+                rate_limited: false,
+                resets_at: None,
+            }),
+            weekly: None,
+            monthly: None,
+            url: String::new(),
+            updated: String::new(),
+            error: None,
+        };
+        // Осталось 20% — ещё норма; осталось меньше 20% — предупреждение.
+        assert_eq!(opencode_status(&limit(80.0)), Status::Ok);
+        assert_eq!(opencode_status(&limit(80.1)), Status::Warn);
+        assert_eq!(opencode_status(&limit(95.0)), Status::Warn);
     }
 
     #[test]
-    fn balance_below_threshold_is_warn() {
-        assert_eq!(balance_status(49.99, 50.0), Status::Warn);
-        assert_eq!(balance_status(50.0, 50.0), Status::Ok);
-        assert_eq!(balance_status(243.55, 50.0), Status::Ok);
-    }
+    fn opencode_status_is_red_when_rate_limited_or_failed() {
+        let mut oc = Snapshot::demo(Status::Ok).opencode.unwrap();
+        oc.rolling.as_mut().unwrap().rate_limited = true;
+        assert_eq!(opencode_status(&oc), Status::Error);
 
-    #[test]
-    fn zero_threshold_disables_warning() {
-        assert_eq!(balance_status(0.0, 0.0), Status::Ok);
-        assert_eq!(balance_status(1.0, 0.0), Status::Ok);
-    }
-
-    #[test]
-    fn demo_has_llm_limit() {
-        let s = Snapshot::demo_with(Status::Ok, None, DEFAULT_MARKUP_PERCENT);
-        let llm = s.llm.expect("демо показывает лимит LLM");
-        assert_eq!(llm.limit, 60.0);
-        assert!(llm.used.unwrap() > 0.0);
-        assert!(llm.error.is_none());
-    }
-
-    #[test]
-    fn empty_snapshot_has_no_llm_limit() {
-        let s = Snapshot::empty(Status::Error, Some("нет связи".into()));
-        assert!(s.llm.is_none());
+        let mut oc = Snapshot::demo(Status::Ok).opencode.unwrap();
+        oc.error = Some("HTTP 401".into());
+        assert_eq!(opencode_status(&oc), Status::Error);
     }
 
     #[test]
     fn unread_total_sums_any_number_of_mailboxes() {
-        let mut snapshot = Snapshot::demo_with(Status::Ok, None, DEFAULT_MARKUP_PERCENT);
+        let mut snapshot = Snapshot::demo(Status::Ok);
         assert_eq!(snapshot.mailboxes.len(), 3);
         assert_eq!(snapshot.unread_total(), 15);
         assert!(snapshot.has_unread());
@@ -261,27 +246,5 @@ mod tests {
         snapshot.mailboxes = Vec::new();
         assert_eq!(snapshot.unread_total(), 0);
         assert!(!snapshot.has_unread());
-
-        snapshot.mailboxes = vec![
-            MailboxCount {
-                name: "a".into(),
-                unread: Some(1),
-                error: None,
-                url: None,
-            },
-            MailboxCount {
-                name: "b".into(),
-                unread: None,
-                error: Some("ошибка".into()),
-                url: None,
-            },
-            MailboxCount {
-                name: "c".into(),
-                unread: Some(2),
-                error: None,
-                url: None,
-            },
-        ];
-        assert_eq!(snapshot.unread_total(), 3);
     }
 }

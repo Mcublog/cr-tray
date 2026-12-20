@@ -36,12 +36,7 @@ pub fn next_delay(current: Duration, interval: Duration, ok: bool) -> Duration {
 }
 
 /// Крутит опрос, пока трей обслуживается. `wake` приходит из меню.
-pub fn run(
-    src: Arc<dyn Source>,
-    handle: Handle<CrTray>,
-    interval: Duration,
-    wake: Receiver<Wake>,
-) {
+pub fn run(src: Arc<dyn Source>, handle: Handle<CrTray>, interval: Duration, wake: Receiver<Wake>) {
     let mut delay = interval;
     loop {
         let manual = match wake.recv_timeout(delay) {
@@ -56,9 +51,9 @@ pub fn run(
         } else {
             src.snapshot()
         };
-        let ok = snap.status != Status::Error;
-        let status = snap.status;
-        let updated = snap.updated.clone();
+        let ok = snap.status() != Status::Error;
+        let status = snap.status();
+        let updated = snap.updated().to_string();
         if handle
             .update(move |tray: &mut CrTray| tray.snap = snap)
             .is_none()

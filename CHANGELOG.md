@@ -4,6 +4,33 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версии — [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [0.5.0] — 2026-12-20
+
+### Добавлено
+
+- Лимиты OpenCode Go из `GET https://opencode.ai/inference/go/v1/usage`:
+  5-часовой (`rolling`), недельный и месячный метры с процентами, статусом
+  `rate-limited` и локальным временем сброса.
+- Конфиг `~/.config/cr-tray/opencode.json` (`key` или `key_file`, `url`,
+  `interval_sec`; ключ хранится с правами 600 и не логируется), флаги
+  `--opencode-config`, `--no-opencode` и переменная `CR_OPENCODE_CONFIG`.
+- В режиме OpenCode Go иконка показывает процент 5-часового лимита (жёлтая,
+  когда осталось меньше 20 %, красная при `rate-limited` или ошибке), меню и
+  тултип — все три лимита, клик открывает консоль Go; блок добавлен в `--once`.
+
+### Изменено
+
+- Меню, иконка и `--once` показывают только лимиты OpenCode Go и почту.
+  CloseRouter и `llm.crystals.ru` удалены из приложения.
+
+### Удалено
+
+- Интеграция CloseRouter (`closerouter.dev`): расход, баланс, курсы ЦБ и
+  списания, ключ API и флаги `--api-key`, `--timezone`, `--pay-rate`,
+  `--pay-markup`, `--warn-balance-rub`.
+- Интеграция внутренней панели `llm.crystals.ru`: лимит LLM в меню и тултипе,
+  конфиг `llm.json`, флаги `--llm-config`, `--no-llm`.
+
 ## [0.4.0] — 2026-12-07
 
 ### Добавлено

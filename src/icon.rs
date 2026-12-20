@@ -33,11 +33,15 @@ fn background(status: Status) -> [u8; 3] {
 
 /// Все размеры иконки для текущего снимка.
 pub fn icons(snap: &Snapshot) -> Vec<Icon> {
-    let label = format::icon_label(snap.spent_rub);
+    let label = match &snap.opencode {
+        Some(limit) => format::opencode_icon_label(limit),
+        None => "—".into(),
+    };
+    let status = snap.status();
     let unread = snap.has_unread();
     SIZES
         .iter()
-        .map(|&size| render(size, snap.status, &label, unread))
+        .map(|&size| render(size, status, &label, unread))
         .collect()
 }
 
@@ -323,5 +327,26 @@ mod tests {
                 "нет конверта на {size}px"
             );
         }
+    }
+
+    #[test]
+    fn opencode_icon_uses_rolling_percent_and_status() {
+        let mut snap = Snapshot::demo(Status::Ok);
+        snap.opencode = Some(crate::state::OpenCodeLimit {
+            rolling: Some(crate::state::Meter {
+                percent: 85.0,
+                rate_limited: false,
+                resets_at: None,
+            }),
+            weekly: None,
+            monthly: None,
+            url: String::new(),
+            updated: "16:12".into(),
+            error: None,
+        });
+        let icons = icons(&snap);
+        let expected = render(32, Status::Warn, "85%", snap.has_unread());
+        let actual = icons.iter().find(|icon| icon.width == 32).unwrap();
+        assert_eq!(actual.data, expected.data);
     }
 }

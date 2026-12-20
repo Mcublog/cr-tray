@@ -84,7 +84,7 @@ mod tests {
     fn parses_links_and_keeps_order() {
         let text = r#"{
             "links": [
-                {"name": "Дашборд", "url": "https://closerouter.dev/usage"},
+                {"name": "Дашборд", "url": "https://example.com/usage"},
                 {"name": "Документация", "url": "https://example.com/docs"}
             ]
         }"#;
@@ -92,7 +92,7 @@ mod tests {
         let links = normalize(config);
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].name, "Дашборд");
-        assert_eq!(links[0].url, "https://closerouter.dev/usage");
+        assert_eq!(links[0].url, "https://example.com/usage");
         assert_eq!(links[1].name, "Документация");
     }
 

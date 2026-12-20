@@ -34,7 +34,7 @@ write_unit() {
     mkdir -p "$UNIT_DIR"
     cat > "$UNIT" <<EOF
 [Unit]
-Description=CloseRouter usage tray
+Description=OpenCode Go limits tray
 After=plasma-workspace.target
 PartOf=plasma-workspace.target
 
@@ -57,27 +57,19 @@ write_env_template() {
         return
     fi
     cat > "$ENV_FILE" <<'EOF'
-# Настройки cr-tray для systemd. Файл с правами 600: здесь может лежать ключ.
+# Настройки cr-tray для systemd. Файл с правами 600.
 #
-# CLOSEROUTER_API_KEY=sk-...
-# CR_PAY_MARKUP=12
 # CR_INTERVAL=60
-# CR_WARN_BALANCE_RUB=50
-# CR_PAY_RATE=90.22
 #
 # Почта (Mail.ru / Яндекс) — пароли приложений в отдельном файле, см. README:
 # CR_MAIL_CONFIG=/home/user/.config/cr-tray/mail.json
 # CR_MAIL_INTERVAL=300
+#
+# Лимиты OpenCode Go — в отдельном JSON-файле, см. README:
+# CR_OPENCODE_CONFIG=/home/user/.config/cr-tray/opencode.json
 EOF
     chmod 600 "$ENV_FILE"
     say "создан шаблон настроек: $ENV_FILE"
-}
-
-has_key() {
-    [ -n "${CLOSEROUTER_API_KEY:-}" ] && return 0
-    [ -s "$CONFIG_DIR/api_key" ] && return 0
-    [ -f "$ENV_FILE" ] && grep -q '^CLOSEROUTER_API_KEY=..*' "$ENV_FILE" && return 0
-    return 1
 }
 
 cmd_install() {
@@ -94,11 +86,10 @@ cmd_install() {
     say "  ExecStart=$BIN"
     say "  EnvironmentFile=$ENV_FILE"
 
-    if ! has_key; then
+    if [ ! -f "$CONFIG_DIR/opencode.json" ]; then
         say "" >&2
-        say "внимание: API-ключ не найден." >&2
-        say "впишите CLOSEROUTER_API_KEY=... в $ENV_FILE (или положите ключ в $CONFIG_DIR/api_key)," >&2
-        say "иначе сервис будет перезапускаться с ошибкой «не задан API-ключ»." >&2
+        say "внимание: $CONFIG_DIR/opencode.json не найден." >&2
+        say "без него трей покажет «лимиты не настроены»." >&2
     fi
 
     run systemctl --user daemon-reload
