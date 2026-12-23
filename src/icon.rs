@@ -340,6 +340,8 @@ mod tests {
             }),
             weekly: None,
             monthly: None,
+            model: String::new(),
+            multipliers: Vec::new(),
             url: String::new(),
             updated: "16:12".into(),
             error: None,

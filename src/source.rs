@@ -4,6 +4,7 @@
 //! и реальный клиент `ApiSource` взаимозаменяемы без правок UI.
 
 use crate::mail;
+use crate::openai;
 use crate::opencode;
 use crate::state::{Snapshot, Status};
 
@@ -38,17 +39,27 @@ impl Source for Demo {
     }
 }
 
-/// Реальные данные: лимиты OpenCode Go и почта.
+/// Реальные данные: лимиты OpenCode Go, OpenAI и почта.
 pub struct ApiSource {
     /// Почта; `None` — функция выключена.
     mail: Option<mail::Checker>,
     /// Лимиты OpenCode Go; `None` — функция выключена.
     opencode: Option<opencode::Checker>,
+    /// Личные лимиты OpenAI; `None` — функция выключена.
+    openai: Option<openai::Checker>,
 }
 
 impl ApiSource {
-    pub fn new(mail: Option<mail::Checker>, opencode: Option<opencode::Checker>) -> Self {
-        Self { mail, opencode }
+    pub fn new(
+        mail: Option<mail::Checker>,
+        opencode: Option<opencode::Checker>,
+        openai: Option<openai::Checker>,
+    ) -> Self {
+        Self {
+            mail,
+            opencode,
+            openai,
+        }
     }
 
     fn snapshot_inner(&self, force: bool) -> Snapshot {
@@ -70,9 +81,15 @@ impl ApiSource {
             self.opencode
                 .as_ref()
                 .and_then(|oc| if force { oc.check_now() } else { oc.check() });
+        // Личные лимиты OpenAI — независимый источник.
+        let openai = self
+            .openai
+            .as_ref()
+            .and_then(|oa| if force { oa.check_now() } else { oa.check() });
 
         Snapshot {
             opencode,
+            openai,
             mailboxes,
         }
     }
@@ -98,6 +115,7 @@ mod tests {
         let snap = src.snapshot();
         assert_eq!(snap.status(), Status::Ok);
         assert!(snap.opencode.is_some());
+        assert!(snap.openai.is_some());
     }
 
     #[test]

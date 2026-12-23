@@ -39,9 +39,18 @@ cargo run -- --demo --once
   url`. Записи без `name` или `url` отбрасываются на загрузке.
 - `opencode.rs` — лимиты OpenCode Go из
   `https://opencode.ai/inference/go/v1/usage` с `Authorization: Bearer`.
-  Конфиг `~/.config/cr-tray/opencode.json` (`key` или `key_file`, `url`,
-  `interval_sec`), кэш и ошибки — как у почты. В `Snapshot` это поле
-  `opencode` с метрами `rolling`/`weekly`/`monthly`.
+  Конфиг `~/.config/cr-tray/opencode.json` (`key` или `key_file`, `model`,
+  `url`, `interval_sec`), кэш и ошибки — как у почты. В `Snapshot` это поле
+  `opencode` с метрами `rolling`/`weekly`/`monthly` и пиковыми множителями
+  `multipliers` из `https://opencode.ai/inference/go/v1/models`
+  (`cost.multipliers` выбранной модели `model`). Время в интерфейсе — по
+  Москве (`Europe/Moscow`).
+- `openai.rs` — личные лимиты OpenAI (5ч и неделя) из внутреннего endpoint
+  Codex CLI `https://chatgpt.com/backend-api/wham/usage`. Токен только
+  read-only читается из `~/.codex/auth.json` (`$CODEX_HOME/auth.json`), не
+  копируется и не логируется; конфиг `~/.config/cr-tray/openai.json`
+  необязателен. Блок показывается только в меню; иконка и тултип остаются за
+  OpenCode Go.
 
 ## Что легко сломать
 
@@ -57,6 +66,9 @@ cargo run -- --demo --once
 - Ключ OpenCode Go хранится только в `opencode.json`/`key_file` (права 600),
   не передаётся флагами и не логируется. Минимальный интервал опроса — 60 с,
   эндпоинт фиксированный (`https://opencode.ai/inference/go/v1/usage`).
+- Пиковые множители и строку «Тариф» считает `state::peak_status` /
+  `peak_status_now` по UTC-условиям из `/v1/models`, но показывает время по
+  МСК. Строка выводится только в меню; иконку и тултип не трогать.
 - Иконка ksni — ARGB32 в сетевом порядке байт (`A,R,G,B`), размеры 22/32/48 px,
   шрифт вшит. Не меняйте порядок каналов и размеры без правки тестов.
 - Приоритет настроек: флаги → env → файлы в XDG. Почта по умолчанию —

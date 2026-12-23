@@ -1,10 +1,11 @@
-//! cr-tray — лимиты OpenCode Go и почта в системном трее KDE Plasma.
+//! cr-tray — лимиты OpenCode Go, OpenAI и почта в системном трее KDE Plasma.
 
 mod format;
 mod icon;
 mod links;
 mod lock;
 mod mail;
+mod openai;
 mod opencode;
 mod poll;
 mod source;
@@ -25,12 +26,13 @@ use crate::state::Status;
 use crate::tray::CrTray;
 
 const HELP: &str = "\
-cr-tray — лимиты OpenCode Go и почта в трее KDE Plasma
+cr-tray — лимиты OpenCode Go, OpenAI и почта в трее KDE Plasma
 
 Использование:
   cr-tray [--once] [--interval SEC]
           [--mail-config PATH] [--mail-interval SEC] [--no-mail]
           [--opencode-config PATH] [--no-opencode]
+          [--openai-config PATH] [--no-openai]
           [--links-config PATH]
   cr-tray --demo [--demo-state ok|warn|error] [--demo-cycle] [--dump-icons DIR]
 
@@ -43,6 +45,9 @@ cr-tray — лимиты OpenCode Go и почта в трее KDE Plasma
   --opencode-config <PATH>  конфиг лимитов OpenCode Go
                               (по умолчанию ~/.config/cr-tray/opencode.json)
   --no-opencode             не опрашивать лимиты OpenCode Go
+  --openai-config <PATH>    конфиг личных лимитов OpenAI
+                              (по умолчанию ~/.config/cr-tray/openai.json)
+  --no-openai               не опрашивать лимиты OpenAI
   --links-config <PATH>     конфиг ссылок в меню (по умолчанию ~/.config/cr-tray/links.json)
   --demo             фейковые данные, без сети и ключа
   --demo-state <S>   фиксированное состояние иконки: ok, warn, error
@@ -55,10 +60,13 @@ cr-tray — лимиты OpenCode Go и почта в трее KDE Plasma
   CR_MAIL_CONFIG — путь к конфигу почты
   CR_MAIL_INTERVAL — период опроса IMAP, секунды
   CR_OPENCODE_CONFIG — путь к конфигу лимитов OpenCode Go
+  CR_OPENAI_CONFIG — путь к конфигу лимитов OpenAI
   CR_LINKS_CONFIG — путь к конфигу ссылок в меню
 
 Почта — из ~/.config/cr-tray/mail.json, лимиты OpenCode Go — из
-~/.config/cr-tray/opencode.json (см. README).
+~/.config/cr-tray/opencode.json, лимиты OpenAI — из входа Codex CLI
+(~/.codex/auth.json) и необязательного ~/.config/cr-tray/openai.json
+(см. README).
 ";
 
 struct Args {
@@ -80,6 +88,10 @@ struct Args {
     opencode_config: Option<PathBuf>,
     /// Полностью выключить лимиты OpenCode Go.
     no_opencode: bool,
+    /// Явный путь к конфигу лимитов OpenAI.
+    openai_config: Option<PathBuf>,
+    /// Полностью выключить лимиты OpenAI.
+    no_openai: bool,
     /// Явный путь к конфигу ссылок в меню.
     links_config: Option<PathBuf>,
 }
@@ -106,6 +118,8 @@ fn parse_args() -> Result<Args, String> {
         no_mail: false,
         opencode_config: std::env::var_os("CR_OPENCODE_CONFIG").map(PathBuf::from),
         no_opencode: false,
+        openai_config: std::env::var_os("CR_OPENAI_CONFIG").map(PathBuf::from),
+        no_openai: false,
         links_config: std::env::var_os("CR_LINKS_CONFIG").map(PathBuf::from),
     };
 
@@ -160,6 +174,10 @@ fn parse_args() -> Result<Args, String> {
                 args.opencode_config = Some(PathBuf::from(value("--opencode-config")?));
             }
             "--no-opencode" => args.no_opencode = true,
+            "--openai-config" => {
+                args.openai_config = Some(PathBuf::from(value("--openai-config")?));
+            }
+            "--no-openai" => args.no_openai = true,
             "--links-config" => {
                 args.links_config = Some(PathBuf::from(value("--links-config")?));
             }
@@ -200,7 +218,17 @@ fn source_for(args: &Args) -> Result<Box<dyn Source>, String> {
         }
     };
 
-    Ok(Box::new(source::ApiSource::new(mail, opencode)))
+    let openai = if args.no_openai {
+        None
+    } else {
+        match openai::load(args.openai_config.as_deref()) {
+            Ok(Some(config)) => Some(openai::Checker::new(config)),
+            Ok(None) => None,
+            Err(e) => return Err(format!("лимиты OpenAI: {e}")),
+        }
+    };
+
+    Ok(Box::new(source::ApiSource::new(mail, opencode, openai)))
 }
 
 fn main() -> ExitCode {

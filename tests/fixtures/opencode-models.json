@@ -1,0 +1,58 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "deepseek-v4.1-flash",
+      "object": "model",
+      "name": "DeepSeek V4.1 Flash 1214",
+      "cost": {
+        "text": {
+          "input": {
+            "price": 0.15,
+            "cache": {
+              "read": 0.003
+            }
+          },
+          "output": {
+            "price": 0.6
+          }
+        },
+        "multipliers": [
+          {
+            "when": {
+              "utc_days": {
+                "in": ["mon", "tue", "wed", "thu", "fri"]
+              },
+              "any": [
+                {
+                  "all": [
+                    { "utc_hours": { "gte": "01:00" } },
+                    { "utc_hours": { "lt": "04:00" } }
+                  ]
+                },
+                {
+                  "all": [
+                    { "utc_hours": { "gte": "06:00" } },
+                    { "utc_hours": { "lt": "10:00" } }
+                  ]
+                }
+              ]
+            },
+            "factor": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "kimi-k3",
+      "object": "model",
+      "name": "Kimi K3",
+      "cost": {
+        "text": {
+          "input": { "price": 0.6 },
+          "output": { "price": 2.5 }
+        }
+      }
+    }
+  ]
+}

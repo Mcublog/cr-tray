@@ -1,0 +1,30 @@
+{
+  "plan_type": "team",
+  "rate_limit": {
+    "allowed": true,
+    "limit_reached": false,
+    "primary_window": {
+      "used_percent": 16,
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 16240,
+      "reset_at": 1798061869
+    },
+    "secondary_window": {
+      "used_percent": 71,
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 313335,
+      "reset_at": 1798358964
+    }
+  },
+  "additional_rate_limits": null,
+  "credits": {
+    "has_credits": false,
+    "unlimited": false,
+    "overage_limit_reached": false,
+    "balance": null
+  },
+  "spend_control": {
+    "reached": false,
+    "individual_limit": null
+  }
+}

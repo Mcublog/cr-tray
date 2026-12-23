@@ -8,7 +8,8 @@ use ksni::{Category, Icon, MenuItem, ToolTip, Tray};
 
 use crate::links::Link;
 use crate::poll::Wake;
-use crate::{format, icon, state::Snapshot};
+use crate::state::{peak_status_now, Snapshot};
+use crate::{format, icon};
 
 pub struct CrTray {
     pub snap: Snapshot,
@@ -121,8 +122,34 @@ impl Tray for CrTray {
                 }
                 .into(),
             );
+            if let Some(status) = peak_status_now(oc) {
+                items.push(info(format::tariff_line(&status)));
+            }
         } else {
             items.push(info("OpenCode Go: лимиты не настроены".into()));
+        }
+
+        // OpenAI показывается только в меню; иконка и тултип остаются за
+        // OpenCode Go.
+        if let Some(oa) = &s.openai {
+            items.push(MenuItem::Separator);
+            let url = oa.url.clone();
+            items.push(
+                StandardItem {
+                    label: format::openai_line(oa),
+                    activate: Box::new(move |_: &mut CrTray| {
+                        let _ = Command::new("xdg-open").arg(&url).spawn();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            if let Some(line) = format::openai_reset_line(oa) {
+                items.push(info(line));
+            }
+            if let Some(err) = &oa.error {
+                items.push(info(format!("OpenAI: {err}")));
+            }
         }
 
         if !s.mailboxes.is_empty() {
@@ -223,6 +250,14 @@ mod tests {
     }
 
     #[test]
+    fn menu_shows_tariff_line() {
+        let snap = Snapshot::demo(Status::Ok);
+        let tray = CrTray::new(snap, Vec::new());
+        let labels = labels(&tray);
+        assert!(labels.iter().any(|l| l.starts_with("Тариф:")), "{labels:?}");
+    }
+
+    #[test]
     fn menu_without_opencode_explains_that_it_is_not_configured() {
         let mut snap = Snapshot::demo(Status::Ok);
         snap.opencode = None;
@@ -257,6 +292,58 @@ mod tests {
             !tip.description.contains("Лимит LLM"),
             "{}",
             tip.description
+        );
+    }
+
+    #[test]
+    fn menu_shows_openai_limit_but_tooltip_does_not() {
+        let snap = Snapshot::demo(Status::Ok);
+        let tray = CrTray::new(snap, Vec::new());
+        let labels = labels(&tray);
+        assert!(
+            labels.iter().any(|l| l == "OpenAI: 5ч 16% · нед 71%"),
+            "{labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l == "Сброс: 5ч 24.12 00:37 · нед 27.12 11:09"),
+            "{labels:?}"
+        );
+        let tip = tray.tool_tip();
+        assert_eq!(tip.title, "OpenCode Go · 5ч 3%");
+        assert!(!tip.description.contains("OpenAI"), "{}", tip.description);
+        assert!(!tip.description.contains("16%"), "{}", tip.description);
+    }
+
+    #[test]
+    fn menu_hides_openai_when_not_configured() {
+        let mut snap = Snapshot::demo(Status::Ok);
+        snap.openai = None;
+        let tray = CrTray::new(snap, Vec::new());
+        let labels = labels(&tray);
+        assert!(
+            !labels.iter().any(|l| l.starts_with("OpenAI")),
+            "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn menu_shows_openai_error_details() {
+        let snap = Snapshot::demo(Status::Error);
+        let tray = CrTray::new(snap, Vec::new());
+        let labels = labels(&tray);
+        assert!(
+            labels
+                .iter()
+                .any(|l| l == "OpenAI: 5ч 16% · нед 71% · ошибка"),
+            "{labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l.starts_with("OpenAI: токен Codex истёк")),
+            "{labels:?}"
         );
     }
 

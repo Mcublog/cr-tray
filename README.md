@@ -1,11 +1,15 @@
 # cr-tray
 
-Лимиты OpenCode Go и непрочитанные письма в системном трее KDE Plasma (Wayland).
+Лимиты OpenCode Go, OpenAI и непрочитанные письма в системном трее KDE Plasma
+(Wayland).
 
 Иконка показывает процент 5-часового лимита OpenCode Go числом прямо на
 значке; тултип и меню — 5-часовой, недельный и месячный лимиты со временем
-сброса, а также непрочитанные письма в настроенных ящиках. Данные обновляются
-в фоне раз в минуту, почта и лимиты OpenCode Go — раз в пять минут.
+сброса, а также непрочитанные письма в настроенных ящиках. В меню также
+показываются текущий пиковый тариф модели (множитель ×2 у DeepSeek в
+будние часы) и личные лимиты OpenAI (5 часов и неделя) отдельной строкой.
+Время в интерфейсе — по Москве. Данные обновляются в фоне раз в минуту,
+почта, лимиты OpenCode Go и OpenAI — раз в пять минут.
 
 Без окна настроек: всё задаётся флагами, переменными окружения и JSON-конфигами
 почты, лимитов и ссылок.
@@ -62,6 +66,7 @@ mkdir -p ~/.config/cr-tray
 cat > ~/.config/cr-tray/opencode.json <<'EOF'
 {
   "key": "oc_sk_...",
+  "model": "deepseek-v4.1-flash",
   "url": "https://opencode.ai/console/go",
   "interval_sec": 300
 }
@@ -72,13 +77,70 @@ chmod 600 ~/.config/cr-tray/opencode.json
 * `key` — персональный ключ OpenCode из консоли
   (`https://opencode.ai/console/.../keys`), можно вместо него указать
   `key_file` с путём к файлу, содержащему ключ.
+* `model` — модель для расчёта пиковых множителей стоимости; по умолчанию
+  `deepseek-v4.1-flash`. Множители берутся из
+  `GET https://opencode.ai/inference/go/v1/models` (`cost.multipliers`).
 * `url` — страница консоли, открывается по клику; по умолчанию
   `https://opencode.ai/console/go`.
 * `interval_sec` — период опроса, по умолчанию 300 и не меньше 60.
 
+Пиковые часы показываются строкой в меню (время по МСК):
+
+* `Тариф: ×2 до 07:00` — сейчас действует множитель;
+* `Тариф: обычный · ×2 с 09:00` — следующий пиковый период (для выходных —
+  например, `×2 с пн 04:00`).
+
+Иконка и тултип строку про тариф не показывают.
+
 Ошибка OpenCode Go показывается последним удачным значением с пометкой
 `· ошибка` (при первом сбое — `—`), ключ в журнал не пишется. Выключить опрос
 можно флагом `--no-opencode`.
+
+## Личные лимиты OpenAI (ChatGPT Business / Codex)
+
+Если вы вошли в Codex CLI (`~/.codex/auth.json` или `$CODEX_HOME/auth.json`),
+трей показывает личные лимиты 5-часового и недельного окна в меню отдельной
+строкой:
+
+```
+OpenAI: 5ч 16% · нед 71%
+Сброс: 5ч 24.12 00:37 · нед 27.12 11:09
+```
+
+Клик по строке открывает страницу лимитов
+`https://chatgpt.com/codex/settings/usage`. Иконка и тултип остаются за
+OpenCode Go; OpenAI туда не попадает.
+
+Данные берутся из `GET https://chatgpt.com/backend-api/wham/usage` с
+заголовками `Authorization: Bearer <access_token>` и
+`ChatGPT-Account-Id: <account_id>` из `auth.json` — это тот же запрос,
+который использует Codex CLI для `/status`. Токен только читается из файла
+Codex CLI: трей его не копирует, не логирует и не обновляет. Если токен
+истёк (`HTTP 401`), в меню остаётся последнее удачное значение с пометкой
+`· ошибка` и текстом ошибки; запустите `codex` или войдите заново.
+
+Endpoint внутренний и не является публичным контрактом OpenAI — он может
+измениться. Официальный `Codex Enterprise Analytics API` требует workspace
+Admin key и роли Owner/Admin, для обычного участника он недоступен.
+
+Конфиг `~/.config/cr-tray/openai.json` необязателен: без него берутся
+значения по умолчанию, если найден `~/.codex/auth.json`:
+
+```json
+{
+  "auth_file": "/home/user/.codex/auth.json",
+  "url": "https://chatgpt.com/codex/settings/usage",
+  "interval_sec": 300
+}
+```
+
+* `auth_file` — путь к `auth.json` Codex CLI; по умолчанию
+  `$CODEX_HOME/auth.json` или `~/.codex/auth.json`.
+* `url` — страница, которая открывается по клику на строку OpenAI.
+* `interval_sec` — период опроса, по умолчанию 300 и не меньше 60.
+
+Файла `openai.json` и `auth.json` нет — блок OpenAI просто скрыт. Выключить
+опрос можно флагом `--no-openai`.
 
 ## Почта Mail.ru и Яндекса
 
@@ -174,9 +236,10 @@ EOF
 ./target/release/cr-tray
 ```
 
-Левый клик по иконке открывает меню: лимиты OpenCode Go, строки почты, ссылки
-из `links.json`, «Выход». Клик по строке ящика открывает его веб-почту в
-браузере (адрес задаётся полем `url`); клик по своей ссылке — её адрес.
+Левый клик по иконке открывает меню: лимиты OpenCode Go, личные лимиты
+OpenAI, строки почты, ссылки из `links.json`, «Выход». Клик по строке ящика
+открывает его веб-почту в браузере (адрес задаётся полем `url`); клик по
+своей ссылке — её адрес; клик по строке OpenAI — страницу лимитов.
 
 Один экземпляр на сессию: лок-файл `$XDG_RUNTIME_DIR/cr-tray.lock` не даёт
 запустить второй трей.
@@ -218,6 +281,7 @@ CR_INTERVAL=60
 # CR_MAIL_CONFIG=/home/user/.config/cr-tray/mail.json
 # CR_MAIL_INTERVAL=300
 # CR_OPENCODE_CONFIG=/home/user/.config/cr-tray/opencode.json
+# CR_OPENAI_CONFIG=/home/user/.config/cr-tray/openai.json
 # CR_LINKS_CONFIG=/home/user/.config/cr-tray/links.json
 ```
 
@@ -234,6 +298,8 @@ CR_INTERVAL=60
 --no-mail                 не опрашивать почту
 --opencode-config <PATH>  конфиг лимитов OpenCode Go (по умолчанию ~/.config/cr-tray/opencode.json)
 --no-opencode             не опрашивать лимиты OpenCode Go
+--openai-config <PATH>    конфиг лимитов OpenAI (по умолчанию ~/.config/cr-tray/openai.json)
+--no-openai               не опрашивать лимиты OpenAI
 --links-config <PATH>     конфиг ссылок в меню (по умолчанию ~/.config/cr-tray/links.json)
 --demo                    фейковые данные, без сети и ключа
 --demo-state ok|warn|error  фиксированное состояние иконки
@@ -243,7 +309,7 @@ CR_INTERVAL=60
 ```
 
 Окружение: `CR_INTERVAL`, `CR_MAIL_CONFIG`, `CR_MAIL_INTERVAL`,
-`CR_OPENCODE_CONFIG`, `CR_LINKS_CONFIG`. Флаги приоритетнее.
+`CR_OPENCODE_CONFIG`, `CR_OPENAI_CONFIG`, `CR_LINKS_CONFIG`. Флаги приоритетнее.
 
 ## Иконка
 
@@ -271,6 +337,10 @@ OpenCode Go:
   Нед: 1% · сброс 21.12 03:00
   Мес: 0% · сброс 20.01 16:34
   Обновлено: 18:27
+OpenAI:
+  5ч: 16% · сброс 24.12 00:37
+  Нед: 71% · сброс 27.12 11:09
+  Обновлено: 18:27
   Почта:
     me@mail.ru: 3
     me@yandex.ru: 12
@@ -285,6 +355,10 @@ OpenCode Go:
   `key` или `key_file`. При ошибке `HTTP 401` ключ отозван или просрочен —
   создайте новый в консоли OpenCode; `HTTP 403` — у рабочего пространства нет
   активной подписки Go.
+* **OpenAI: «токен Codex истёк».** Трей не обновляет `auth.json` сам — запустите
+  `codex` (он обновит токен) или войдите заново (`codex login`). Если блока
+  OpenAI нет совсем, проверьте, что существует `~/.codex/auth.json` или что
+  `auth_file` в `openai.json` указывает на него.
 * **«неверный логин или пароль приложения».** Для IMAP нужен пароль
   приложения, а не обычный пароль от почты. У Яндекса также должен быть
   включён доступ по IMAP в настройках «Почтовые программы».
@@ -309,4 +383,5 @@ cargo test
 cargo clippy --all-targets
 ```
 
-Фикстура в `tests/fixtures/` — пример ответа API лимитов OpenCode Go.
+Фикстуры в `tests/fixtures/` — примеры ответов API лимитов OpenCode Go и
+личных лимитов OpenAI.

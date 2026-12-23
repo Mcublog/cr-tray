@@ -4,6 +4,28 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версии — [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [0.6.0] — 2026-12-23
+
+### Добавлено
+
+- Личные лимиты OpenAI (ChatGPT Business / Codex) в меню: 5-часовое и
+  недельное окна с процентами и временем сброса по МСК. Данные читаются
+  только из `~/.codex/auth.json` (OAuth-токен Codex CLI не копируется и не
+  обновляется) через `GET https://chatgpt.com/backend-api/wham/usage`;
+  необязательный конфиг `~/.config/cr-tray/openai.json`, флаги
+  `--openai-config`, `--no-openai` и переменная `CR_OPENAI_CONFIG`. Иконка и
+  тултип по-прежнему показывают только OpenCode Go.
+- Строка «Тариф» в меню OpenCode Go: действующий пиковый множитель стоимости
+  модели (`Тариф: ×2 до 07:00`) или следующий пиковый период
+  (`Тариф: обычный · ×2 с пн 04:00`), время по МСК.
+- Поле `model` в `opencode.json` (по умолчанию `deepseek-v4.1-flash`) и
+  загрузка множителей из `GET https://opencode.ai/inference/go/v1/models`.
+
+### Изменено
+
+- Время сброса лимитов и обновления OpenCode Go показывается по московскому
+  времени.
+
 ## [0.5.0] — 2026-12-20
 
 ### Добавлено

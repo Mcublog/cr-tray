@@ -1,5 +1,7 @@
 use std::fmt;
 
+use jiff::tz::TimeZone;
+
 /// Состояние трея, влияет на цвет иконки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -40,7 +42,7 @@ pub struct MailboxCount {
     pub url: Option<String>,
 }
 
-/// Один метр лимита OpenCode Go.
+/// Один метр лимита (OpenCode Go, OpenAI).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Meter {
     /// Израсходовано, проценты 0..100.
@@ -49,6 +51,30 @@ pub struct Meter {
     pub rate_limited: bool,
     /// Локальное время сброса, `20.12 21:36`.
     pub resets_at: Option<String>,
+}
+
+/// Пиковое окно множителя стоимости модели (время в UTC).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeakRule {
+    /// Дни недели UTC: 0 — понедельник, 6 — воскресенье; пусто — все дни.
+    pub days: Vec<u8>,
+    /// Окна в минутах от полуночи UTC: начало включительно, конец исключительно.
+    pub windows: Vec<(u16, u16)>,
+    /// Множитель стоимости, например `2`.
+    pub factor: f64,
+}
+
+/// Состояние пикового тарифа на текущий момент.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeakStatus {
+    /// Действующий множитель, если сейчас пиковое окно.
+    pub active_factor: Option<f64>,
+    /// Локальное время конца текущего пикового окна, `07:00`.
+    pub active_until: Option<String>,
+    /// Множитель следующего пикового окна.
+    pub next_factor: Option<f64>,
+    /// Локальное начало следующего окна: `09:00` или `пн 04:00`.
+    pub next_start: Option<String>,
 }
 
 /// Лимиты OpenCode Go: 5-часовой, недельный и месячный.
@@ -62,12 +88,140 @@ pub struct OpenCodeLimit {
     pub weekly: Option<Meter>,
     /// Месячный лимит.
     pub monthly: Option<Meter>,
+    /// Модель, для которой считаются пиковые множители.
+    pub model: String,
+    /// Пиковые окна стоимости модели из `/v1/models`.
+    pub multipliers: Vec<PeakRule>,
     /// Страница консоли: открывается по клику в меню.
     pub url: String,
     /// Локальное время последнего успешного опроса.
     pub updated: String,
     /// Ошибка последнего опроса; показывается последнее удачное значение.
     pub error: Option<String>,
+}
+
+/// Личные лимиты OpenAI (ChatGPT Business / Codex): 5-часовой и недельный.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenAILimit {
+    /// 5-часовое окно.
+    pub rolling: Option<Meter>,
+    /// Недельное окно.
+    pub weekly: Option<Meter>,
+    /// Тариф из ответа, например `team`.
+    pub plan: String,
+    /// Страница лимитов: открывается по клику в меню.
+    pub url: String,
+    /// Локальное время последнего успешного опроса.
+    pub updated: String,
+    /// Ошибка последнего опроса; показывается последнее удачное значение.
+    pub error: Option<String>,
+}
+
+/// Пиковый тариф на момент `now` в таймзоне `tz`; `None`, если множителей нет.
+pub fn peak_status(
+    limit: &OpenCodeLimit,
+    now: jiff::Timestamp,
+    tz: &TimeZone,
+) -> Option<PeakStatus> {
+    if limit.multipliers.is_empty() {
+        return None;
+    }
+    let utc = now.to_zoned(TimeZone::UTC);
+    let dow = utc
+        .strftime("%u")
+        .to_string()
+        .parse::<u8>()
+        .ok()?
+        .checked_sub(1)?;
+    let hour = utc.strftime("%H").to_string().parse::<u16>().ok()?;
+    let minute = utc.strftime("%M").to_string().parse::<u16>().ok()?;
+    let now_min = hour * 60 + minute;
+
+    let mut active_factor = None;
+    let mut active_until = None;
+    let mut next: Option<(u32, f64)> = None;
+
+    for rule in &limit.multipliers {
+        for day_offset in 0..=7u8 {
+            let day = (dow + day_offset) % 7;
+            if !rule.days.is_empty() && !rule.days.contains(&day) {
+                continue;
+            }
+            for &(start, end) in &rule.windows {
+                if start >= end {
+                    continue;
+                }
+                if day_offset == 0 && now_min >= start && now_min < end {
+                    active_factor = Some(rule.factor);
+                    active_until = local_time_after(now, tz, (end - now_min) as i64);
+                    continue;
+                }
+                if day_offset == 0 && start <= now_min {
+                    continue;
+                }
+                let delta = day_offset as u32 * 24 * 60 + start as u32 - now_min as u32;
+                if delta == 0 {
+                    continue;
+                }
+                if next.is_none_or(|(best, _)| delta < best) {
+                    next = Some((delta, rule.factor));
+                }
+            }
+        }
+    }
+
+    let (next_factor, next_start) = match next {
+        Some((delta, factor)) => {
+            let local = now
+                .checked_add(jiff::Span::new().minutes(delta as i64))
+                .ok()?
+                .to_zoned(tz.clone());
+            let local_now = now.to_zoned(tz.clone());
+            let same_day = local.strftime("%Y-%m-%d").to_string()
+                == local_now.strftime("%Y-%m-%d").to_string();
+            let time = local.strftime("%H:%M").to_string();
+            let label = if same_day {
+                time
+            } else {
+                format!("{} {time}", weekday_ru(&local))
+            };
+            (Some(factor), Some(label))
+        }
+        None => (None, None),
+    };
+
+    Some(PeakStatus {
+        active_factor,
+        active_until,
+        next_factor,
+        next_start,
+    })
+}
+
+/// Пиковый тариф на текущий момент по московскому времени.
+pub fn peak_status_now(limit: &OpenCodeLimit) -> Option<PeakStatus> {
+    let tz = TimeZone::get("Europe/Moscow").unwrap_or_else(|_| TimeZone::system());
+    peak_status(limit, jiff::Timestamp::now(), &tz)
+}
+
+fn local_time_after(now: jiff::Timestamp, tz: &TimeZone, minutes: i64) -> Option<String> {
+    let local = now
+        .checked_add(jiff::Span::new().minutes(minutes))
+        .ok()?
+        .to_zoned(tz.clone());
+    Some(local.strftime("%H:%M").to_string())
+}
+
+fn weekday_ru(zoned: &jiff::Zoned) -> &'static str {
+    match zoned.strftime("%u").to_string().as_str() {
+        "1" => "пн",
+        "2" => "вт",
+        "3" => "ср",
+        "4" => "чт",
+        "5" => "пт",
+        "6" => "сб",
+        _ => "вс",
+    }
 }
 
 /// Статус иконки по лимитам OpenCode Go: жёлтый, когда осталось меньше 20 %
@@ -93,6 +247,8 @@ pub fn opencode_status(limit: &OpenCodeLimit) -> Status {
 pub struct Snapshot {
     /// Лимиты OpenCode Go; `None` — функция не настроена.
     pub opencode: Option<OpenCodeLimit>,
+    /// Личные лимиты OpenAI; `None` — функция не настроена.
+    pub openai: Option<OpenAILimit>,
     /// Непрочитанные письма по всем настроенным ящикам.
     pub mailboxes: Vec<MailboxCount>,
 }
@@ -102,6 +258,7 @@ impl Snapshot {
     pub fn demo(status: Status) -> Self {
         Self {
             opencode: Some(demo_opencode(status)),
+            openai: Some(demo_openai(status)),
             mailboxes: demo_mailboxes(),
         }
     }
@@ -176,7 +333,39 @@ fn demo_opencode(status: Status) -> OpenCodeLimit {
         rolling: Some(meter(rolling, "20.12 21:36")),
         weekly: Some(meter(weekly, "21.12 03:00")),
         monthly: Some(meter(monthly, "20.01 16:34")),
+        model: "deepseek-v4.1-flash".into(),
+        multipliers: vec![PeakRule {
+            days: vec![0, 1, 2, 3, 4],
+            windows: vec![(60, 240), (360, 600)],
+            factor: 2.0,
+        }],
         url: "https://opencode.ai/console/go".into(),
+        updated: "16:12".into(),
+        error,
+    }
+}
+
+/// Демонстрационные лимиты OpenAI: под выбранное состояние.
+fn demo_openai(status: Status) -> OpenAILimit {
+    let (rolling, weekly, error) = match status {
+        Status::Ok => (16.0, 71.0, None),
+        Status::Warn => (85.0, 71.0, None),
+        Status::Error => (
+            16.0,
+            71.0,
+            Some("токен Codex истёк — запустите codex или войдите заново".into()),
+        ),
+    };
+    let meter = |percent: f64, resets_at: &str| Meter {
+        percent,
+        rate_limited: percent >= 100.0,
+        resets_at: Some(resets_at.into()),
+    };
+    OpenAILimit {
+        rolling: Some(meter(rolling, "24.12 00:37")),
+        weekly: Some(meter(weekly, "27.12 11:09")),
+        plan: "team".into(),
+        url: "https://chatgpt.com/codex/settings/usage".into(),
         updated: "16:12".into(),
         error,
     }
@@ -196,9 +385,20 @@ mod tests {
     }
 
     #[test]
+    fn demo_has_openai_limit() {
+        let s = Snapshot::demo(Status::Ok);
+        let oa = s.openai.as_ref().expect("демо показывает лимиты OpenAI");
+        assert_eq!(oa.rolling.as_ref().unwrap().percent, 16.0);
+        assert_eq!(oa.weekly.as_ref().unwrap().percent, 71.0);
+        assert!(oa.error.is_none());
+        assert_eq!(s.status(), Status::Ok);
+    }
+
+    #[test]
     fn empty_snapshot_has_no_opencode_limit() {
         let s = Snapshot {
             opencode: None,
+            openai: None,
             mailboxes: Vec::new(),
         };
         assert!(s.opencode.is_none());
@@ -215,6 +415,8 @@ mod tests {
             }),
             weekly: None,
             monthly: None,
+            model: String::new(),
+            multipliers: Vec::new(),
             url: String::new(),
             updated: String::new(),
             error: None,
@@ -234,6 +436,38 @@ mod tests {
         let mut oc = Snapshot::demo(Status::Ok).opencode.unwrap();
         oc.error = Some("HTTP 401".into());
         assert_eq!(opencode_status(&oc), Status::Error);
+    }
+
+    #[test]
+    fn peak_status_reports_active_window_in_local_time() {
+        let oc = Snapshot::demo(Status::Ok).opencode.unwrap();
+        let tz = TimeZone::get("Europe/Moscow").unwrap();
+        // Вторник 02:30 UTC = 05:30 МСК, окно 01:00–04:00 UTC ещё идёт.
+        let now: jiff::Timestamp = "2026-12-22T02:30:00Z".parse().unwrap();
+        let status = peak_status(&oc, now, &tz).unwrap();
+        assert_eq!(status.active_factor, Some(2.0));
+        assert_eq!(status.active_until.as_deref(), Some("07:00"));
+    }
+
+    #[test]
+    fn peak_status_reports_next_window_and_weekday() {
+        let oc = Snapshot::demo(Status::Ok).opencode.unwrap();
+        let tz = TimeZone::get("Europe/Moscow").unwrap();
+        // Пятница 12:00 UTC = 15:00 МСК, после обоих окон; следующее — в понедельник.
+        let now: jiff::Timestamp = "2026-12-25T12:00:00Z".parse().unwrap();
+        let status = peak_status(&oc, now, &tz).unwrap();
+        assert_eq!(status.active_factor, None);
+        assert_eq!(status.next_factor, Some(2.0));
+        assert_eq!(status.next_start.as_deref(), Some("пн 04:00"));
+    }
+
+    #[test]
+    fn peak_status_is_none_without_multipliers() {
+        let mut oc = Snapshot::demo(Status::Ok).opencode.unwrap();
+        oc.multipliers.clear();
+        let tz = TimeZone::get("Europe/Moscow").unwrap();
+        let now: jiff::Timestamp = "2026-12-22T02:30:00Z".parse().unwrap();
+        assert!(peak_status(&oc, now, &tz).is_none());
     }
 
     #[test]

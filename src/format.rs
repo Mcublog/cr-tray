@@ -46,6 +46,71 @@ pub fn opencode_line(limit: &crate::state::OpenCodeLimit) -> String {
     line
 }
 
+/// Строка OpenAI для меню: `OpenAI: 5ч 16% · нед 71%`.
+pub fn openai_line(limit: &crate::state::OpenAILimit) -> String {
+    let mut line = format!(
+        "OpenAI: 5ч {} · нед {}",
+        meter_short(limit.rolling.as_ref()),
+        meter_short(limit.weekly.as_ref()),
+    );
+    let rate_limited = [&limit.rolling, &limit.weekly]
+        .into_iter()
+        .flatten()
+        .any(|meter| meter.rate_limited);
+    if rate_limited {
+        line.push_str(" · лимит");
+    }
+    if limit.error.is_some() {
+        line.push_str(" · ошибка");
+    }
+    line
+}
+
+/// Строка времени сброса лимитов OpenAI для меню:
+/// `Сброс: 5ч 24.12 00:37 · нед 27.12 11:09`.
+pub fn openai_reset_line(limit: &crate::state::OpenAILimit) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(at) = limit
+        .rolling
+        .as_ref()
+        .and_then(|meter| meter.resets_at.as_ref())
+    {
+        parts.push(format!("5ч {at}"));
+    }
+    if let Some(at) = limit
+        .weekly
+        .as_ref()
+        .and_then(|meter| meter.resets_at.as_ref())
+    {
+        parts.push(format!("нед {at}"));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("Сброс: {}", parts.join(" · ")))
+    }
+}
+
+/// Строка пикового тарифа для меню:
+/// `Тариф: ×2 до 07:00` или `Тариф: обычный · ×2 с пн 04:00`.
+pub fn tariff_line(status: &crate::state::PeakStatus) -> String {
+    if let (Some(factor), Some(until)) = (status.active_factor, &status.active_until) {
+        return format!("Тариф: ×{} до {until}", factor_label(factor));
+    }
+    if let (Some(factor), Some(start)) = (status.next_factor, &status.next_start) {
+        return format!("Тариф: обычный · ×{} с {start}", factor_label(factor));
+    }
+    "Тариф: обычный".into()
+}
+
+fn factor_label(factor: f64) -> String {
+    if factor.fract() == 0.0 {
+        format!("{}", factor as i64)
+    } else {
+        format!("{factor}").replace('.', ",")
+    }
+}
+
 /// Строка метра для тултипа и `--once`: `5ч: 3% · сброс 20.12 21:36`.
 pub fn meter_line(name: &str, meter: Option<&crate::state::Meter>) -> String {
     match meter {
@@ -80,6 +145,15 @@ pub fn report(s: &crate::state::Snapshot) -> String {
             }
         }
         None => out.push_str("\n  лимиты не настроены"),
+    }
+    if let Some(oa) = &s.openai {
+        out.push_str("\nOpenAI:");
+        out.push_str(&format!("\n  {}", meter_line("5ч", oa.rolling.as_ref())));
+        out.push_str(&format!("\n  {}", meter_line("Нед", oa.weekly.as_ref())));
+        out.push_str(&format!("\n  Обновлено: {}", oa.updated));
+        if let Some(err) = &oa.error {
+            out.push_str(&format!("\n  Ошибка:    {err}"));
+        }
     }
     if !s.mailboxes.is_empty() {
         out.push_str("\n  Почта:");
@@ -137,6 +211,8 @@ mod tests {
             rolling: Some(meter(3.0)),
             weekly: Some(meter(1.0)),
             monthly: Some(meter(0.0)),
+            model: "deepseek-v4.1-flash".into(),
+            multipliers: Vec::new(),
             url: "https://opencode.ai/console/go".into(),
             updated: "16:12".into(),
             error: None,
@@ -160,6 +236,8 @@ mod tests {
             }),
             weekly: None,
             monthly: None,
+            model: String::new(),
+            multipliers: Vec::new(),
             url: String::new(),
             updated: "16:12".into(),
             error: Some("HTTP 401".into()),
@@ -178,11 +256,41 @@ mod tests {
             rolling: None,
             weekly: None,
             monthly: None,
+            model: String::new(),
+            multipliers: Vec::new(),
             url: String::new(),
             updated: "—".into(),
             error: Some("сеть".into()),
         };
         assert_eq!(opencode_icon_label(&empty), "—");
+    }
+
+    #[test]
+    fn tariff_line_shows_active_and_next_window() {
+        use crate::state::PeakStatus;
+        let active = PeakStatus {
+            active_factor: Some(2.0),
+            active_until: Some("07:00".into()),
+            next_factor: Some(2.0),
+            next_start: Some("09:00".into()),
+        };
+        assert_eq!(tariff_line(&active), "Тариф: ×2 до 07:00");
+
+        let next = PeakStatus {
+            active_factor: None,
+            active_until: None,
+            next_factor: Some(2.0),
+            next_start: Some("пн 04:00".into()),
+        };
+        assert_eq!(tariff_line(&next), "Тариф: обычный · ×2 с пн 04:00");
+
+        let none = PeakStatus {
+            active_factor: None,
+            active_until: None,
+            next_factor: None,
+            next_start: None,
+        };
+        assert_eq!(tariff_line(&none), "Тариф: обычный");
     }
 
     #[test]
@@ -193,6 +301,57 @@ mod tests {
         assert!(text.contains("5ч: 3% · сброс 20.12 21:36"), "{text}");
         assert!(text.contains("Нед: 1% · сброс 21.12 03:00"), "{text}");
         assert!(text.contains("Мес: 0% · сброс 20.01 16:34"), "{text}");
+    }
+
+    #[test]
+    fn openai_lines_show_two_meters_and_reset() {
+        use crate::state::{Meter, OpenAILimit};
+        let meter = |percent: f64, resets_at: &str| Meter {
+            percent,
+            rate_limited: false,
+            resets_at: Some(resets_at.into()),
+        };
+        let oa = OpenAILimit {
+            rolling: Some(meter(16.0, "24.12 00:37")),
+            weekly: Some(meter(71.0, "27.12 11:09")),
+            plan: "team".into(),
+            url: "https://chatgpt.com/codex/settings/usage".into(),
+            updated: "16:12".into(),
+            error: None,
+        };
+        assert_eq!(openai_line(&oa), "OpenAI: 5ч 16% · нед 71%");
+        assert_eq!(
+            openai_reset_line(&oa).as_deref(),
+            Some("Сброс: 5ч 24.12 00:37 · нед 27.12 11:09")
+        );
+    }
+
+    #[test]
+    fn openai_line_marks_errors_and_exhausted_limit() {
+        use crate::state::{Meter, OpenAILimit};
+        let oa = OpenAILimit {
+            rolling: Some(Meter {
+                percent: 100.0,
+                rate_limited: true,
+                resets_at: None,
+            }),
+            weekly: None,
+            plan: String::new(),
+            url: String::new(),
+            updated: "—".into(),
+            error: Some("HTTP 401".into()),
+        };
+        assert_eq!(openai_line(&oa), "OpenAI: 5ч 100% · нед — · лимит · ошибка");
+        assert_eq!(openai_reset_line(&oa), None);
+    }
+
+    #[test]
+    fn report_lists_openai_meters() {
+        let s = crate::state::Snapshot::demo(crate::state::Status::Ok);
+        let text = report(&s);
+        assert!(text.contains("OpenAI:"), "{text}");
+        assert!(text.contains("5ч: 16% · сброс 24.12 00:37"), "{text}");
+        assert!(text.contains("Нед: 71% · сброс 27.12 11:09"), "{text}");
     }
 
     #[test]

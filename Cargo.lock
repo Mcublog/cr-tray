@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "cr-tray"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "fontdue",
  "jiff",
