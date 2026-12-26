@@ -200,6 +200,7 @@ pub fn parse_usage(body: &str) -> Result<Usage, String> {
             resets_at: window
                 .reset_at
                 .and_then(|seconds| format_reset_unix(seconds, &tz)),
+            resets_ts: None,
         };
         match window.limit_window_seconds {
             Some(18_000) => rolling = Some(meter),

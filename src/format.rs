@@ -25,14 +25,24 @@ fn meter_short(meter: Option<&crate::state::Meter>) -> String {
     }
 }
 
-/// Строка OpenCode Go для меню: `OpenCode Go: 5ч 3% · нед 1% · мес 0%`.
-pub fn opencode_line(limit: &crate::state::OpenCodeLimit) -> String {
+/// Строка OpenCode Go для меню:
+/// `OpenCode Go: 5ч 3% · нед 1% · мес 0% · прогноз 96% (3,1%/сут)`.
+///
+/// Прогноз месячного лимита добавляется, только если известна дата сброса.
+pub fn opencode_line(limit: &crate::state::OpenCodeLimit, now: jiff::Timestamp) -> String {
     let mut line = format!(
         "OpenCode Go: 5ч {} · нед {} · мес {}",
         meter_short(limit.rolling.as_ref()),
         meter_short(limit.weekly.as_ref()),
         meter_short(limit.monthly.as_ref()),
     );
+    if let Some(pace) = crate::state::monthly_pace(limit.monthly.as_ref(), now) {
+        line.push_str(&format!(
+            " · прогноз {}% ({}%/сут)",
+            pace.projected_percent.max(0.0).round() as i64,
+            decimal_comma(pace.average_per_day.max(0.0), 1),
+        ));
+    }
     let rate_limited = [&limit.rolling, &limit.weekly, &limit.monthly]
         .into_iter()
         .flatten()
@@ -44,6 +54,10 @@ pub fn opencode_line(limit: &crate::state::OpenCodeLimit) -> String {
         line.push_str(" · ошибка");
     }
     line
+}
+
+fn decimal_comma(value: f64, precision: usize) -> String {
+    format!("{value:.precision$}").replace('.', ",")
 }
 
 /// Строка OpenAI для меню: `OpenAI: 5ч 16% · нед 71%`.
@@ -206,6 +220,7 @@ mod tests {
             percent,
             rate_limited: false,
             resets_at: Some("20.12 21:36".into()),
+            resets_ts: None,
         };
         let oc = OpenCodeLimit {
             rolling: Some(meter(3.0)),
@@ -217,11 +232,50 @@ mod tests {
             updated: "16:12".into(),
             error: None,
         };
+        let now: jiff::Timestamp = "2026-12-26T13:34:29Z".parse().unwrap();
         assert_eq!(opencode_icon_label(&oc), "3%");
-        assert_eq!(opencode_line(&oc), "OpenCode Go: 5ч 3% · нед 1% · мес 0%");
+        assert_eq!(
+            opencode_line(&oc, now),
+            "OpenCode Go: 5ч 3% · нед 1% · мес 0%"
+        );
         assert_eq!(
             meter_line("5ч", oc.rolling.as_ref()),
             "5ч: 3% · сброс 20.12 21:36"
+        );
+    }
+
+    #[test]
+    fn opencode_line_appends_monthly_forecast() {
+        use crate::state::{Meter, OpenCodeLimit};
+        let oc = OpenCodeLimit {
+            rolling: Some(Meter {
+                percent: 3.0,
+                rate_limited: false,
+                resets_at: Some("20.12 21:36".into()),
+                resets_ts: None,
+            }),
+            weekly: Some(Meter {
+                percent: 1.0,
+                rate_limited: false,
+                resets_at: Some("21.12 03:00".into()),
+                resets_ts: None,
+            }),
+            monthly: Some(Meter {
+                percent: 18.0,
+                rate_limited: false,
+                resets_at: Some("20.01 16:34".into()),
+                resets_ts: Some("2027-01-20T13:34:29Z".parse().unwrap()),
+            }),
+            model: "deepseek-v4.1-flash".into(),
+            multipliers: Vec::new(),
+            url: "https://opencode.ai/console/go".into(),
+            updated: "16:12".into(),
+            error: None,
+        };
+        let now: jiff::Timestamp = "2026-12-26T13:34:29Z".parse().unwrap();
+        assert_eq!(
+            opencode_line(&oc, now),
+            "OpenCode Go: 5ч 3% · нед 1% · мес 18% · прогноз 93% (3,0%/сут)"
         );
     }
 
@@ -233,6 +287,7 @@ mod tests {
                 percent: 100.0,
                 rate_limited: true,
                 resets_at: None,
+                resets_ts: None,
             }),
             weekly: None,
             monthly: None,
@@ -242,8 +297,9 @@ mod tests {
             updated: "16:12".into(),
             error: Some("HTTP 401".into()),
         };
+        let now: jiff::Timestamp = "2026-12-26T13:34:29Z".parse().unwrap();
         assert_eq!(
-            opencode_line(&oc),
+            opencode_line(&oc, now),
             "OpenCode Go: 5ч 100% · нед — · мес — · лимит · ошибка"
         );
         assert_eq!(
@@ -310,6 +366,7 @@ mod tests {
             percent,
             rate_limited: false,
             resets_at: Some(resets_at.into()),
+            resets_ts: None,
         };
         let oa = OpenAILimit {
             rolling: Some(meter(16.0, "24.12 00:37")),
@@ -334,6 +391,7 @@ mod tests {
                 percent: 100.0,
                 rate_limited: true,
                 resets_at: None,
+                resets_ts: None,
             }),
             weekly: None,
             plan: String::new(),

@@ -51,6 +51,17 @@ pub struct Meter {
     pub rate_limited: bool,
     /// Локальное время сброса, `20.12 21:36`.
     pub resets_at: Option<String>,
+    /// Момент сброса в UTC; нужен для прогноза месячного лимита.
+    pub resets_ts: Option<jiff::Timestamp>,
+}
+
+/// Прогноз месячного лимита OpenCode Go при текущем темпе.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonthlyPace {
+    /// Ожидаемый расход лимита к сбросу, проценты (может быть больше 100).
+    pub projected_percent: f64,
+    /// Средний расход в сутки, проценты.
+    pub average_per_day: f64,
 }
 
 /// Пиковое окно множителя стоимости модели (время в UTC).
@@ -204,6 +215,34 @@ pub fn peak_status_now(limit: &OpenCodeLimit) -> Option<PeakStatus> {
     peak_status(limit, jiff::Timestamp::now(), &tz)
 }
 
+/// Прогноз месячного лимита по проценту и дате сброса.
+///
+/// Начало периода — тот же день предыдущего месяца по UTC; длительность
+/// периода получается календарной (28–31 сутки). Если дата сброса неизвестна
+/// или период ещё не начался, прогноза нет.
+pub fn monthly_pace(meter: Option<&Meter>, now: jiff::Timestamp) -> Option<MonthlyPace> {
+    let meter = meter?;
+    let end = meter.resets_ts?;
+    let end_utc = end.to_zoned(TimeZone::UTC);
+    let start = end_utc
+        .checked_sub(jiff::Span::new().months(1))
+        .ok()?
+        .timestamp();
+    let total_secs = end.duration_since(start).as_secs_f64();
+    let elapsed_secs = now
+        .duration_since(start)
+        .as_secs_f64()
+        .clamp(0.0, total_secs);
+    if total_secs <= 0.0 || elapsed_secs <= 0.0 {
+        return None;
+    }
+    let percent = meter.percent.max(0.0);
+    Some(MonthlyPace {
+        projected_percent: percent * total_secs / elapsed_secs,
+        average_per_day: percent / (elapsed_secs / 86_400.0),
+    })
+}
+
 fn local_time_after(now: jiff::Timestamp, tz: &TimeZone, minutes: i64) -> Option<String> {
     let local = now
         .checked_add(jiff::Span::new().minutes(minutes))
@@ -324,15 +363,16 @@ fn demo_opencode(status: Status) -> OpenCodeLimit {
         Status::Warn => (85.0, 40.0, 30.0, None),
         Status::Error => (100.0, 40.0, 30.0, Some("нет связи с opencode.ai".into())),
     };
-    let meter = |percent: f64, resets_at: &str| Meter {
+    let meter = |percent: f64, resets_at: &str, resets_ts: Option<&str>| Meter {
         percent,
         rate_limited: percent >= 100.0,
         resets_at: Some(resets_at.into()),
+        resets_ts: resets_ts.and_then(|ts| ts.parse().ok()),
     };
     OpenCodeLimit {
-        rolling: Some(meter(rolling, "20.12 21:36")),
-        weekly: Some(meter(weekly, "21.12 03:00")),
-        monthly: Some(meter(monthly, "20.01 16:34")),
+        rolling: Some(meter(rolling, "20.12 21:36", None)),
+        weekly: Some(meter(weekly, "21.12 03:00", None)),
+        monthly: Some(meter(monthly, "20.01 16:34", Some("2027-01-20T13:34:29Z"))),
         model: "deepseek-v4.1-flash".into(),
         multipliers: vec![PeakRule {
             days: vec![0, 1, 2, 3, 4],
@@ -360,6 +400,7 @@ fn demo_openai(status: Status) -> OpenAILimit {
         percent,
         rate_limited: percent >= 100.0,
         resets_at: Some(resets_at.into()),
+        resets_ts: None,
     };
     OpenAILimit {
         rolling: Some(meter(rolling, "24.12 00:37")),
@@ -412,6 +453,7 @@ mod tests {
                 percent,
                 rate_limited: false,
                 resets_at: None,
+                resets_ts: None,
             }),
             weekly: None,
             monthly: None,
@@ -468,6 +510,37 @@ mod tests {
         let tz = TimeZone::get("Europe/Moscow").unwrap();
         let now: jiff::Timestamp = "2026-12-22T02:30:00Z".parse().unwrap();
         assert!(peak_status(&oc, now, &tz).is_none());
+    }
+
+    #[test]
+    fn monthly_pace_uses_calendar_month_from_reset() {
+        let meter = Meter {
+            percent: 18.0,
+            rate_limited: false,
+            resets_at: Some("20.01 16:34".into()),
+            resets_ts: Some("2027-01-20T13:34:29Z".parse().unwrap()),
+        };
+        // Период 20.12.2026–20.01.2027 — 31 сутки; прошло ровно 6 суток.
+        let now: jiff::Timestamp = "2026-12-26T13:34:29Z".parse().unwrap();
+        let pace = monthly_pace(Some(&meter), now).unwrap();
+        assert!((pace.projected_percent - 93.0).abs() < 1e-9);
+        assert!((pace.average_per_day - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn monthly_pace_is_none_without_reset_or_before_start() {
+        let mut meter = Meter {
+            percent: 18.0,
+            rate_limited: false,
+            resets_at: Some("20.01 16:34".into()),
+            resets_ts: Some("2027-01-20T13:34:29Z".parse().unwrap()),
+        };
+        assert!(monthly_pace(None, jiff::Timestamp::now()).is_none());
+        meter.resets_ts = None;
+        assert!(monthly_pace(Some(&meter), jiff::Timestamp::now()).is_none());
+        meter.resets_ts = Some("2027-01-20T13:34:29Z".parse().unwrap());
+        let before_start: jiff::Timestamp = "2026-12-01T00:00:00Z".parse().unwrap();
+        assert!(monthly_pace(Some(&meter), before_start).is_none());
     }
 
     #[test]

@@ -101,7 +101,7 @@ impl Tray for CrTray {
             let url = oc.url.clone();
             items.push(
                 StandardItem {
-                    label: format::opencode_line(oc),
+                    label: format::opencode_line(oc, jiff::Timestamp::now()),
                     activate: Box::new(move |_: &mut CrTray| {
                         let _ = Command::new("xdg-open").arg(&url).spawn();
                     }),
@@ -243,7 +243,13 @@ mod tests {
         assert!(
             labels
                 .iter()
-                .any(|l| l == "OpenCode Go: 5ч 3% · нед 1% · мес 0%"),
+                .any(|l| l.starts_with("OpenCode Go: 5ч 3% · нед 1% · мес 0%")),
+            "{labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l.starts_with("OpenCode Go") && l.contains(" · прогноз ")),
             "{labels:?}"
         );
         assert_eq!(tray.title(), "OpenCode Go");

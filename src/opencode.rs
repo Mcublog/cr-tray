@@ -171,6 +171,10 @@ fn parse_meter(meter: MeterJson) -> Meter {
     Meter {
         percent: meter.percent,
         rate_limited: meter.status.eq_ignore_ascii_case("rate-limited"),
+        resets_ts: meter
+            .resets_at
+            .as_deref()
+            .and_then(|raw| raw.parse().ok()),
         resets_at: meter.resets_at.as_deref().and_then(format_reset),
     }
 }
@@ -511,6 +515,7 @@ mod tests {
         assert_eq!(rolling.percent, 3.0);
         assert!(!rolling.rate_limited);
         assert!(rolling.resets_at.is_some());
+        assert!(rolling.resets_ts.is_some());
         assert_eq!(usage.weekly.unwrap().percent, 1.0);
         assert_eq!(usage.monthly.unwrap().percent, 0.0);
     }

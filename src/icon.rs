@@ -337,6 +337,7 @@ mod tests {
                 percent: 85.0,
                 rate_limited: false,
                 resets_at: None,
+                resets_ts: None,
             }),
             weekly: None,
             monthly: None,

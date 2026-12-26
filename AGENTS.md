@@ -44,7 +44,9 @@ cargo run -- --demo --once
   `opencode` с метрами `rolling`/`weekly`/`monthly` и пиковыми множителями
   `multipliers` из `https://opencode.ai/inference/go/v1/models`
   (`cost.multipliers` выбранной модели `model`). Время в интерфейсе — по
-  Москве (`Europe/Moscow`).
+  Москве (`Europe/Moscow`). В первой строке меню после `мес` выводится
+  локальный `прогноз N% (M%/сут)` по `monthly.percent` и `resetsAt`
+  (`state::monthly_pace`); это расчёт, а не поле API.
 - `openai.rs` — личные лимиты OpenAI (5ч и неделя) из внутреннего endpoint
   Codex CLI `https://chatgpt.com/backend-api/wham/usage`. Токен только
   read-only читается из `~/.codex/auth.json` (`$CODEX_HOME/auth.json`), не
